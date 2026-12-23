@@ -1,0 +1,1494 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Timer for Ubuntu — System Design</title>
+<meta name="description" content="System design document for Timer, a tiny always-on-top countdown timer for Ubuntu built with Python and GTK 3.">
+<link rel="icon" type="image/svg+xml" href="../simple-timer.svg">
+<style>
+  :root {
+    --bg: #0d1015;
+    --bg-soft: #11151d;
+    --panel: #151a23;
+    --panel-2: #1a202c;
+    --panel-3: #202838;
+    --line: #283142;
+    --line-soft: #202837;
+    --text: #e9eef5;
+    --muted: #96a2b4;
+    --dim: #6f7c90;
+    --accent: #ff7a45;
+    --accent-soft: rgba(255, 122, 69, 0.14);
+    --accent-line: rgba(255, 122, 69, 0.38);
+    --accent-2: #ffb38a;
+    --green: #3ddc97;
+    --green-soft: rgba(61, 220, 151, 0.13);
+    --amber: #f5c451;
+    --blue: #7ab8ff;
+    --red: #ff8585;
+    --mono: "Ubuntu Mono", "DejaVu Sans Mono", ui-monospace, SFMono-Regular, monospace;
+    --sans: "Ubuntu Sans", "Ubuntu", "Cantarell", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --radius: 16px;
+    --shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+  }
+
+  * { box-sizing: border-box; }
+
+  html {
+    scroll-behavior: smooth;
+    scroll-padding-top: 28px;
+  }
+
+  body {
+    margin: 0;
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 15px;
+    line-height: 1.68;
+    background:
+      radial-gradient(1100px 540px at 82% -8%, rgba(255, 122, 69, 0.13), transparent 60%),
+      radial-gradient(800px 450px at 10% 22%, rgba(61, 220, 151, 0.05), transparent 65%),
+      var(--bg);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  a { color: var(--accent-2); text-decoration: none; }
+  a:hover { color: #fff; text-decoration: underline; text-underline-offset: 3px; }
+
+  ::selection { background: rgba(255, 122, 69, 0.35); color: #fff; }
+
+  .layout {
+    display: grid;
+    grid-template-columns: 264px minmax(0, 1fr);
+    max-width: 1480px;
+    margin: 0 auto;
+  }
+
+  /* ---------- Sidebar ---------- */
+  .sidebar {
+    position: sticky;
+    top: 0;
+    align-self: start;
+    height: 100vh;
+    overflow-y: auto;
+    padding: 26px 18px 28px;
+    border-right: 1px solid var(--line-soft);
+    background: rgba(13, 16, 21, 0.86);
+    backdrop-filter: blur(10px);
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 4px 8px 20px;
+    border-bottom: 1px solid var(--line-soft);
+    margin-bottom: 16px;
+  }
+  .brand img { width: 46px; height: 46px; flex: 0 0 auto; }
+  .brand strong { display: block; font-size: 16px; letter-spacing: 0.01em; }
+  .brand span { display: block; color: var(--muted); font-size: 11.5px; }
+
+  .nav-title {
+    padding: 0 10px 8px;
+    font-size: 10.5px;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--dim);
+    font-weight: 700;
+  }
+
+  .toc { display: flex; flex-direction: column; gap: 2px; }
+  .toc a {
+    display: flex;
+    gap: 10px;
+    align-items: baseline;
+    padding: 8px 10px;
+    border-radius: 9px;
+    color: var(--muted);
+    font-size: 13.5px;
+    line-height: 1.35;
+    transition: background 0.15s ease, color 0.15s ease;
+  }
+  .toc a .num {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    color: var(--dim);
+    width: 20px;
+    flex: 0 0 auto;
+  }
+  .toc a:hover { background: rgba(255, 255, 255, 0.045); color: var(--text); text-decoration: none; }
+  .toc a.active { background: var(--accent-soft); color: #ffd5c1; }
+  .toc a.active .num { color: var(--accent); }
+
+  .sidebar-foot {
+    margin-top: 22px;
+    padding: 14px 10px 0;
+    border-top: 1px solid var(--line-soft);
+    color: var(--dim);
+    font-size: 11.5px;
+    line-height: 1.55;
+  }
+  .sidebar-foot a { display: inline-block; margin-top: 8px; font-size: 12px; }
+
+  /* ---------- Main ---------- */
+  main {
+    min-width: 0;
+    padding: 42px clamp(22px, 4vw, 62px) 88px;
+    max-width: 1140px;
+  }
+
+  .hero {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 32px;
+    padding: 24px 0 28px;
+  }
+  .eyebrow {
+    margin: 0 0 10px;
+    color: var(--accent-2);
+    text-transform: uppercase;
+    letter-spacing: 0.18em;
+    font-size: 11px;
+    font-weight: 700;
+  }
+  h1 {
+    margin: 0 0 14px;
+    font-size: clamp(36px, 5.2vw, 58px);
+    line-height: 1.03;
+    letter-spacing: -0.025em;
+    font-weight: 700;
+  }
+  .lead {
+    margin: 0;
+    max-width: 660px;
+    color: #b8c3d2;
+    font-size: clamp(15px, 1.35vw, 17.5px);
+    line-height: 1.65;
+  }
+  .hero-icon {
+    width: clamp(96px, 13vw, 148px);
+    height: auto;
+    flex: 0 0 auto;
+    filter: drop-shadow(0 18px 28px rgba(0, 0, 0, 0.35));
+  }
+
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    border: 1px solid var(--line);
+    border-radius: 99px;
+    background: rgba(21, 26, 35, 0.85);
+    color: #bcc7d6;
+    font-size: 11.5px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+  }
+  .chip .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 3px rgba(61, 220, 151, 0.13); }
+  .chip.accent { border-color: var(--accent-line); background: var(--accent-soft); color: #ffd0b8; }
+
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+    margin: 8px 0 10px;
+  }
+  .stat {
+    padding: 16px 16px 14px;
+    border: 1px solid var(--line-soft);
+    border-radius: 14px;
+    background: linear-gradient(180deg, rgba(26, 32, 44, 0.8), rgba(18, 23, 32, 0.8));
+  }
+  .stat b { display: block; font-size: 22px; line-height: 1.15; letter-spacing: -0.02em; color: #fff; }
+  .stat span { display: block; margin-top: 5px; color: var(--muted); font-size: 12px; line-height: 1.35; }
+
+  section { margin-top: 58px; scroll-margin-top: 26px; }
+
+  .section-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 8px; }
+  .section-num {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--accent);
+    letter-spacing: 0.04em;
+  }
+  h2 {
+    margin: 0;
+    font-size: clamp(23px, 2.7vw, 31px);
+    line-height: 1.15;
+    letter-spacing: -0.015em;
+    font-weight: 700;
+  }
+  h3 { margin: 28px 0 10px; font-size: 17px; letter-spacing: -0.005em; }
+  h4 { margin: 20px 0 8px; font-size: 13px; color: #d8e0eb; }
+
+  p { margin: 0 0 14px; color: #bcc7d5; }
+  p strong, li strong { color: #f2f6fa; font-weight: 600; }
+  .section-lead { max-width: 790px; color: #aebaca; font-size: 15.5px; margin-bottom: 22px; }
+
+  code, .mono {
+    font-family: var(--mono);
+    font-size: 0.92em;
+    color: #ffe0cd;
+    background: rgba(255, 255, 255, 0.055);
+    border: 1px solid rgba(255, 255, 255, 0.055);
+    border-radius: 6px;
+    padding: 1px 5px;
+    white-space: nowrap;
+  }
+  pre {
+    margin: 14px 0 18px;
+    padding: 16px 18px;
+    overflow-x: auto;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: #0b0e14;
+    color: #dbe4ef;
+    font: 13px/1.65 var(--mono);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.025);
+  }
+  pre code { background: none; border: none; padding: 0; color: inherit; font-size: inherit; white-space: pre; }
+  pre .c { color: #718096; }
+  pre .k { color: #ffb38a; }
+  pre .s { color: #8fe3b6; }
+  pre .n { color: #9ecbff; }
+
+  ul, ol { margin: 10px 0 16px; padding-left: 22px; color: #bcc7d5; }
+  li { margin: 5px 0; }
+  li::marker { color: var(--accent); }
+
+  .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+
+  .card {
+    padding: 18px 20px;
+    border: 1px solid var(--line-soft);
+    border-radius: var(--radius);
+    background: linear-gradient(180deg, rgba(24, 30, 41, 0.9), rgba(17, 22, 31, 0.9));
+  }
+  .card h3, .card h4 { margin-top: 0; }
+  .card p:last-child, .card ul:last-child, .card ol:last-child { margin-bottom: 0; }
+  .card .kicker {
+    display: block;
+    margin-bottom: 5px;
+    color: var(--dim);
+    text-transform: uppercase;
+    letter-spacing: 0.12em;
+    font-size: 10px;
+    font-weight: 700;
+  }
+
+  .callout {
+    display: flex;
+    gap: 12px;
+    margin: 18px 0;
+    padding: 14px 16px;
+    border: 1px solid var(--line);
+    border-left: 3px solid var(--accent);
+    border-radius: 10px;
+    background: rgba(255, 122, 69, 0.06);
+    color: #c7d1df;
+    font-size: 13.5px;
+  }
+  .callout .tag {
+    flex: 0 0 auto;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    letter-spacing: 0.08em;
+    color: var(--accent-2);
+    padding-top: 2px;
+  }
+  .callout.green { border-left-color: var(--green); background: rgba(61, 220, 151, 0.055); }
+  .callout.green .tag { color: var(--green); }
+  .callout.blue { border-left-color: var(--blue); background: rgba(122, 184, 255, 0.055); }
+  .callout.blue .tag { color: var(--blue); }
+  .callout strong { color: #fff; }
+
+  /* ---------- Tables ---------- */
+  .table-wrap {
+    margin: 14px 0 18px;
+    border: 1px solid var(--line-soft);
+    border-radius: 13px;
+    overflow-x: auto;
+    background: rgba(17, 22, 31, 0.72);
+  }
+  table { width: 100%; border-collapse: collapse; min-width: 600px; font-size: 13px; }
+  th, td { padding: 11px 14px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line-soft); }
+  th {
+    color: #cfd8e5;
+    background: rgba(255, 255, 255, 0.028);
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+  td { color: #b9c5d5; }
+  td:first-child { color: #edf2f8; font-weight: 600; }
+  tr:last-child td { border-bottom: none; }
+  td code { white-space: normal; }
+  .tag {
+    display: inline-block;
+    padding: 1px 7px;
+    border-radius: 99px;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    font-weight: 600;
+    line-height: 1.65;
+    white-space: nowrap;
+    border: 1px solid transparent;
+  }
+  .tag.green { color: #7be9bb; background: var(--green-soft); border-color: rgba(61, 220, 151, 0.22); }
+  .tag.orange { color: #ffc09f; background: var(--accent-soft); border-color: var(--accent-line); }
+  .tag.blue { color: #b4d6ff; background: rgba(122, 184, 255, 0.11); border-color: rgba(122, 184, 255, 0.25); }
+  .tag.amber { color: #ffe19a; background: rgba(245, 196, 81, 0.11); border-color: rgba(245, 196, 81, 0.24); }
+  .tag.red { color: #ffb3b3; background: rgba(255, 133, 133, 0.11); border-color: rgba(255, 133, 133, 0.24); }
+  .tag.gray { color: #b8c3d3; background: rgba(255, 255, 255, 0.055); border-color: rgba(255, 255, 255, 0.08); }
+
+  /* ---------- Diagrams ---------- */
+  .diagram {
+    margin: 18px 0 20px;
+    padding: 14px;
+    border: 1px solid var(--line-soft);
+    border-radius: var(--radius);
+    background:
+      radial-gradient(700px 320px at 50% 0%, rgba(255, 122, 69, 0.055), transparent 70%),
+      #0f131b;
+    overflow-x: auto;
+  }
+  .diagram svg { display: block; width: 100%; min-width: 760px; height: auto; }
+  .diagram.small svg { min-width: 620px; }
+  .diagram-caption {
+    margin: 10px 4px 0;
+    color: var(--dim);
+    font-size: 12px;
+    line-height: 1.55;
+  }
+  .diagram-caption a { color: var(--muted); }
+
+  .dg-box { fill: #161c27; stroke: #2b3547; stroke-width: 1.2; }
+  .dg-box-accent { fill: rgba(255, 122, 69, 0.08); stroke: rgba(255, 122, 69, 0.42); stroke-width: 1.2; }
+  .dg-box-green { fill: rgba(61, 220, 151, 0.07); stroke: rgba(61, 220, 151, 0.36); stroke-width: 1.2; }
+  .dg-panel { fill: rgba(17, 22, 31, 0.6); stroke: #232c3c; stroke-width: 1.1; }
+  .dg-title { fill: #f1f5fa; font-family: var(--sans); font-size: 14px; font-weight: 700; }
+  .dg-sub { fill: #9ba8ba; font-family: var(--sans); font-size: 12px; }
+  .dg-mono { fill: #ffc5a6; font-family: var(--mono); font-size: 12.5px; }
+  .dg-lab { fill: #9ba8ba; font-family: var(--sans); font-size: 11.5px; }
+  .dg-label { fill: #94a1b4; font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.03em; }
+  .dg-eyebrow { fill: #ff9d72; font-family: var(--mono); font-size: 10px; letter-spacing: 0.14em; font-weight: 700; }
+  .dg-arrow { fill: none; stroke: #5e6e85; stroke-width: 1.6; marker-end: url(#arrow); }
+  .dg-arrow-accent { fill: none; stroke: rgba(255, 122, 69, 0.75); stroke-width: 1.7; marker-end: url(#arrow-accent); }
+  .dg-arrow-dash { fill: none; stroke: #526177; stroke-width: 1.4; stroke-dasharray: 4 5; marker-end: url(#arrow); }
+  .dg-node-ready { fill: #1b2230; stroke: #3a465c; stroke-width: 1.4; }
+  .dg-node-run { fill: rgba(255, 122, 69, 0.12); stroke: #ff7a45; stroke-width: 1.5; }
+  .dg-node-pause { fill: rgba(245, 196, 81, 0.09); stroke: #c59d3e; stroke-width: 1.4; }
+  .dg-node-done { fill: rgba(61, 220, 151, 0.1); stroke: #3ddc97; stroke-width: 1.5; }
+
+  /* ---------- Overlay sizing visual ---------- */
+  .size-showcase {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: center;
+    gap: 26px 34px;
+    margin: 18px 0 8px;
+    padding: 26px 20px 22px;
+    border: 1px solid var(--line-soft);
+    border-radius: var(--radius);
+    background:
+      radial-gradient(600px 240px at 50% 0%, rgba(255, 122, 69, 0.06), transparent 70%),
+      #0f131b;
+  }
+  .size-sample { text-align: center; }
+  .mini-overlay {
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 5px;
+    padding: 9px 10px 10px;
+    border: 1px solid #2c3443;
+    border-radius: 14px;
+    background: #161a22;
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.28);
+    text-align: left;
+    overflow: hidden;
+  }
+  .mini-overlay.small { width: 152px; height: 78px; padding: 7px 8px 8px; border-radius: 11px; }
+  .mini-overlay.medium { width: 196px; height: 104px; }
+  .mini-overlay.large { width: 238px; height: 124px; padding: 11px 12px 12px; border-radius: 17px; }
+  .mini-top { display: flex; align-items: center; gap: 5px; }
+  .mini-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex: 0 0 auto; }
+  .mini-name { height: 5px; width: 34px; border-radius: 99px; background: #7d8da4; }
+  .mini-icons { margin-left: auto; color: #8290a5; font-size: 10px; line-height: 1; letter-spacing: 2px; }
+  .mini-time { font-family: var(--mono); font-weight: 700; color: #fff; line-height: 1; letter-spacing: -0.03em; }
+  .small .mini-time { font-size: 19px; }
+  .medium .mini-time { font-size: 26px; }
+  .large .mini-time { font-size: 32px; }
+  .mini-progress { height: 4px; border-radius: 99px; background: #2a3140; overflow: hidden; }
+  .mini-progress i { display: block; height: 100%; width: 36%; border-radius: 99px; background: var(--accent); }
+  .mini-actions { display: flex; gap: 5px; }
+  .mini-btn { flex: 1; height: 18px; border-radius: 6px; background: #232936; border: 1px solid #303848; }
+  .mini-btn.primary { background: rgba(255, 122, 69, 0.15); border-color: rgba(255, 122, 69, 0.35); }
+  .small .mini-btn { height: 14px; border-radius: 5px; }
+  .large .mini-btn { height: 21px; border-radius: 7px; }
+  .size-label { margin-top: 11px; }
+  .size-label b { display: block; font-size: 13px; color: #f2f5f9; }
+  .size-label span { display: block; margin-top: 2px; font-family: var(--mono); font-size: 11px; color: var(--dim); }
+
+  /* ---------- Stack / layers strip ---------- */
+  .layer-stack { display: flex; flex-direction: column; gap: 7px; margin: 16px 0 20px; }
+  .layer {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 14px;
+    border: 1px solid var(--line-soft);
+    border-radius: 10px;
+    background: rgba(21, 27, 37, 0.75);
+    font-size: 12.5px;
+  }
+  .layer .name { font-family: var(--mono); color: #ffe0cd; font-size: 12px; min-width: 160px; }
+  .layer .desc { color: var(--muted); }
+  .layer.outer { border-color: rgba(122, 184, 255, 0.25); background: rgba(122, 184, 255, 0.045); }
+  .layer.shell { border-color: var(--accent-line); background: rgba(255, 122, 69, 0.06); }
+  .layer.surface { border-color: rgba(61, 220, 151, 0.25); background: rgba(61, 220, 151, 0.045); }
+
+  /* ---------- Flows ---------- */
+  .flows { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 16px; }
+  .flow { padding: 17px 18px 6px; }
+  .flow-head { display: flex; align-items: center; gap: 9px; margin-bottom: 10px; }
+  .flow-head .idx {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 23px;
+    height: 23px;
+    border-radius: 7px;
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-line);
+    color: var(--accent-2);
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 700;
+    flex: 0 0 auto;
+  }
+  .flow-head h3 { margin: 0; font-size: 14.5px; }
+  .flow ol { padding-left: 19px; margin-bottom: 12px; font-size: 13px; }
+  .flow li { margin: 6px 0; }
+  .flow li::marker { color: var(--dim); font-family: var(--mono); font-size: 11px; }
+
+  .two-col-list { columns: 2; column-gap: 34px; }
+  .two-col-list li { break-inside: avoid; }
+
+  /* ---------- Decision cards ---------- */
+  .decisions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 16px; }
+  .decision { padding: 17px 18px 15px; }
+  .decision .badge {
+    display: inline-block;
+    margin-bottom: 9px;
+    padding: 2px 8px;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    color: var(--muted);
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+  .decision h3 { margin: 0 0 8px; font-size: 15px; }
+  .decision p { font-size: 13px; margin-bottom: 9px; }
+  .decision .tradeoff { color: var(--dim); font-size: 12.5px; margin-bottom: 0; }
+  .decision .tradeoff b { color: #c9d3e1; font-weight: 600; }
+
+  /* ---------- Footer ---------- */
+  footer {
+    margin-top: 64px;
+    padding-top: 22px;
+    border-top: 1px solid var(--line-soft);
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 10px;
+    color: var(--dim);
+    font-size: 12px;
+  }
+  footer a { color: var(--muted); }
+
+  /* ---------- Responsive ---------- */
+  @media (max-width: 1020px) {
+    .layout { grid-template-columns: 1fr; }
+    .sidebar {
+      position: static;
+      height: auto;
+      border-right: none;
+      border-bottom: 1px solid var(--line-soft);
+      padding: 16px 20px 14px;
+    }
+    .brand { padding: 0 0 12px; margin-bottom: 10px; }
+    .brand img { width: 38px; height: 38px; }
+    .nav-title, .sidebar-foot { display: none; }
+    .toc { flex-direction: row; flex-wrap: wrap; gap: 5px; }
+    .toc a { padding: 6px 9px; font-size: 12px; background: rgba(255, 255, 255, 0.03); border: 1px solid var(--line-soft); }
+    .toc a .num { width: auto; }
+    main { padding-top: 26px; }
+    section { scroll-margin-top: 16px; }
+  }
+  @media (max-width: 760px) {
+    .hero { align-items: flex-start; gap: 18px; }
+    .hero-icon { width: 82px; }
+    .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .grid-2, .grid-3, .flows, .decisions { grid-template-columns: 1fr; }
+    .two-col-list { columns: 1; }
+    .layer { align-items: flex-start; flex-direction: column; gap: 2px; }
+    .layer .name { min-width: 0; }
+  }
+  @media (max-width: 480px) {
+    .hero { flex-direction: column-reverse; }
+    .hero-icon { width: 76px; }
+    .stat b { font-size: 19px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    * { transition: none !important; }
+  }
+  @media print {
+    * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+    body { background: #0d1015 !important; color: var(--text); font-size: 11px; }
+    .sidebar { display: none; }
+    .layout { display: block; }
+    main { padding: 0; max-width: none; }
+    .hero { padding-top: 0; }
+    .card, .stat, .diagram, .table-wrap, .callout, .size-showcase, .decision { break-inside: avoid; }
+    .diagram svg { min-width: 0; }
+    section { margin-top: 34px; }
+  }
+</style>
+</head>
+<body>
+<div class="layout">
+
+  <!-- ================= SIDEBAR ================= -->
+  <aside class="sidebar" aria-label="Document navigation">
+    <div class="brand">
+      <img src="../simple-timer.svg" alt="" width="46" height="46">
+      <div>
+        <strong>Timer</strong>
+        <span>System design · v1.0</span>
+      </div>
+    </div>
+
+    <div class="nav-title">On this page</div>
+    <nav class="toc" id="toc">
+      <a href="#overview"><span class="num">01</span> Overview</a>
+      <a href="#architecture"><span class="num">02</span> Architecture</a>
+      <a href="#runtime"><span class="num">03</span> Runtime &amp; ownership</a>
+      <a href="#countdown"><span class="num">04</span> Countdown engine</a>
+      <a href="#windows"><span class="num">05</span> Windows &amp; overlay</a>
+      <a href="#data"><span class="num">06</span> Data &amp; persistence</a>
+      <a href="#flows"><span class="num">07</span> Key flows</a>
+      <a href="#testing"><span class="num">08</span> Testing</a>
+      <a href="#install"><span class="num">09</span> Install &amp; footprint</a>
+      <a href="#decisions"><span class="num">10</span> Decisions &amp; limits</a>
+      <a href="#files"><span class="num">11</span> File map</a>
+    </nav>
+
+    <div class="sidebar-foot">
+      Last updated December 2026.<br>
+      Standalone page — no CDN, webfonts or external scripts.
+      <a href="https://github.com/iNiketan/simple-timer">View source on GitHub ↗</a>
+    </div>
+  </aside>
+
+  <!-- ================= MAIN ================= -->
+  <main>
+
+    <header class="hero" id="top">
+      <div>
+        <p class="eyebrow">System design document</p>
+        <h1>Timer for Ubuntu</h1>
+        <p class="lead">A tiny native countdown timer with a resizable, always-on-top panel. Create a timer of any practical length, save presets locally, and keep the countdown visible above your other windows while you work.</p>
+        <div class="chips">
+          <span class="chip"><i class="dot"></i>Shipped</span>
+          <span class="chip">Public on GitHub</span>
+          <span class="chip">Python 3 + GTK 3</span>
+          <span class="chip accent">Cat-approved icon</span>
+        </div>
+      </div>
+      <img class="hero-icon" src="../simple-timer.svg" alt="Timer app icon: a cat batting at a pendulum">
+    </header>
+
+    <div class="stats" aria-label="Project facts">
+      <div class="stat"><b>~75 KB</b><span>installed footprint, including icon and desktop entry</span></div>
+      <div class="stat"><b>36</b><span>automated unit tests, all passing</span></div>
+      <div class="stat"><b>3</b><span>overlay sizes, switchable live mid-countdown</span></div>
+      <div class="stat"><b>0</b><span>pip packages, telemetry, network calls or background daemons</span></div>
+    </div>
+
+    <!-- ================= 01 OVERVIEW ================= -->
+    <section id="overview">
+      <div class="section-head"><span class="section-num">01</span><h2>Overview</h2></div>
+      <p class="section-lead">Timer is a local desktop utility for Ubuntu. It is deliberately small: one Python process, one stylesheet, two JSON files, and the GTK 3 libraries that already ship with Ubuntu.</p>
+
+      <div class="grid-3">
+        <div class="card">
+          <span class="kicker">Create</span>
+          <h3>Any practical length</h3>
+          <p>Name a timer and set hours (0–999), minutes (0–59) and seconds (0–59). Input is validated before anything starts; the maximum is <code>999:59:59</code> (about 41.7 days).</p>
+        </div>
+        <div class="card">
+          <span class="kicker">Save</span>
+          <h3>Local presets</h3>
+          <p>Press <strong>Save</strong> to keep a timer in a card list. Saving an existing name updates it in place; each row has <strong>Start</strong> and delete actions.</p>
+        </div>
+        <div class="card">
+          <span class="kicker">Run</span>
+          <h3>Floating overlay</h3>
+          <p>Starting a timer opens a compact panel in the top-right corner. It stays above normal windows, appears on every workspace, and stays out of the taskbar and window switcher.</p>
+        </div>
+      </div>
+
+      <h3>Design goals</h3>
+      <ul>
+        <li><strong>Tiny by construction.</strong> No Electron, no bundled runtime, no virtual environment. The whole installed app is roughly the size of one small image.</li>
+        <li><strong>Trustworthy timing.</strong> The countdown is deadline-based on <code>time.monotonic()</code>, not a counter decremented by UI ticks.</li>
+        <li><strong>Always visible when needed.</strong> The overlay is armed with X11 always-on-top, sticky and skip-taskbar hints, and is automatically routed through XWayland on GNOME Wayland.</li>
+        <li><strong>Resizable without breaking layout.</strong> Three hand-tuned presets scale typography, padding and controls together, and the choice persists between launches.</li>
+        <li><strong>Lifecycle that respects a running timer.</strong> Closing the main window while a countdown is active only hides it; the overlay keeps going.</li>
+        <li><strong>Testable core.</strong> All timing, validation and storage logic lives in a GTK-free module.</li>
+      </ul>
+
+      <div class="callout blue">
+        <span class="tag">SCOPE</span>
+        <div><strong>One active countdown at a time.</strong> Starting another timer replaces the current overlay. Saved presets are unlimited and live on disk. The app works entirely offline.</div>
+      </div>
+    </section>
+
+    <!-- ================= 02 ARCHITECTURE ================= -->
+    <section id="architecture">
+      <div class="section-head"><span class="section-num">02</span><h2>Architecture</h2></div>
+      <p class="section-lead">The app is a thin GTK shell over a pure-Python core. The shell owns windows and presentation; the core owns time, validation, formatting and persistence. There is no shared mutable state between the two beyond explicit calls.</p>
+
+      <div class="diagram" role="img" aria-label="Layered architecture diagram: launcher, GTK UI process, pure-Python core, and desktop services and files.">
+        <svg viewBox="0 0 980 610" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 1 L 9 5 L 0 9 z" fill="#5e6e85"/>
+            </marker>
+            <marker id="arrow-accent" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 1 L 9 5 L 0 9 z" fill="#ff9a6a"/>
+            </marker>
+          </defs>
+
+          <!-- Row 1: entry -->
+          <text x="20" y="12" class="dg-label">DESKTOP ENTRY</text>
+          <rect x="20" y="22" width="216" height="58" rx="11" class="dg-box"/>
+          <text x="36" y="45" class="dg-title">App grid entry</text>
+          <text x="36" y="64" class="dg-mono">io.github.simpletimer.Timer.desktop</text>
+
+          <path d="M236 51 H272" class="dg-arrow"/>
+
+          <rect x="280" y="22" width="244" height="58" rx="11" class="dg-box"/>
+          <text x="296" y="45" class="dg-title">Launcher &amp; system Python</text>
+          <text x="296" y="64" class="dg-mono">simple-timer → /usr/bin/python3</text>
+
+          <path d="M524 51 H562" class="dg-arrow"/>
+
+          <rect x="570" y="22" width="286" height="58" rx="11" class="dg-box"/>
+          <text x="586" y="45" class="dg-title">XWayland check, before GTK loads</text>
+          <text x="586" y="64" class="dg-mono">re-exec once with GDK_BACKEND=x11</text>
+
+          <path d="M713 80 V123" class="dg-arrow"/>
+
+          <!-- Row 2: UI panel -->
+          <rect x="20" y="126" width="940" height="188" rx="14" class="dg-panel"/>
+          <text x="36" y="148" class="dg-eyebrow">UI PROCESS · simple_timer.py · GTK 3</text>
+
+          <rect x="38" y="164" width="904" height="46" rx="10" class="dg-box-accent"/>
+          <text x="54" y="184" class="dg-title">SimpleTimerApp <tspan class="dg-sub" font-weight="400">(Gtk.Application)</tspan></text>
+          <text x="54" y="200" class="dg-sub">owns the main window + the single overlay · persists size · handles activation, shutdown and quit decisions</text>
+
+          <path d="M250 210 V228" class="dg-arrow"/>
+          <path d="M736 210 V228" class="dg-arrow"/>
+
+          <rect x="40" y="230" width="400" height="68" rx="10" class="dg-box"/>
+          <text x="56" y="251" class="dg-title">Main window <tspan class="dg-sub" font-weight="400">· timer_entry, saved list</tspan></text>
+          <text x="56" y="269" class="dg-sub">custom rounded shell · new-timer form · saved-timer rows</text>
+          <text x="56" y="286" class="dg-sub">overlay size pills · title-bar drag / minimise / close</text>
+
+          <rect x="560" y="230" width="382" height="68" rx="10" class="dg-box"/>
+          <text x="576" y="251" class="dg-title">TimerOverlay <tspan class="dg-sub" font-weight="400">· floating panel</tspan></text>
+          <text x="576" y="269" class="dg-sub">always-on-top · Pause / Resume · Restart · × · size toggle</text>
+          <text x="576" y="286" class="dg-sub">200 ms view refresh · fits size via _fit_window() · beep + notification</text>
+
+          <text x="926" y="148" text-anchor="end" class="dg-label">style.css → GtkCssProvider</text>
+
+          <path d="M490 314 V335" class="dg-arrow-accent"/>
+
+          <!-- Row 3: core panel -->
+          <rect x="20" y="338" width="940" height="122" rx="14" class="dg-panel"/>
+          <text x="36" y="360" class="dg-eyebrow">CORE · timer_core.py · PURE PYTHON (NO GTK IMPORTS)</text>
+
+          <rect x="40" y="374" width="214" height="56" rx="10" class="dg-box"/>
+          <text x="56" y="396" class="dg-title">Countdown</text>
+          <text x="56" y="414" class="dg-sub">monotonic state machine</text>
+
+          <rect x="269" y="374" width="214" height="56" rx="10" class="dg-box"/>
+          <text x="285" y="396" class="dg-title">TimerStore</text>
+          <text x="285" y="414" class="dg-sub">presets · atomic JSON writes</text>
+
+          <rect x="498" y="374" width="214" height="56" rx="10" class="dg-box"/>
+          <text x="514" y="396" class="dg-title">SettingsStore</text>
+          <text x="514" y="414" class="dg-sub">overlay size preference</text>
+
+          <rect x="727" y="374" width="214" height="56" rx="10" class="dg-box"/>
+          <text x="743" y="396" class="dg-title">Helpers</text>
+          <text x="743" y="414" class="dg-sub">validate · format · XDG paths</text>
+
+          <path d="M376 460 V502" class="dg-arrow"/>
+          <path d="M605 460 V502" class="dg-arrow"/>
+
+          <!-- Row 4: services + files -->
+          <text x="20" y="484" class="dg-label">DESKTOP SERVICES &amp; LOCAL FILES</text>
+          <rect x="40" y="506" width="214" height="74" rx="11" class="dg-box"/>
+          <text x="56" y="530" class="dg-title">X11 / XWayland</text>
+          <text x="56" y="548" class="dg-sub">EWMH: above, sticky,</text>
+          <text x="56" y="564" class="dg-sub">skip taskbar &amp; pager</text>
+
+          <rect x="269" y="506" width="214" height="74" rx="11" class="dg-box"/>
+          <text x="285" y="530" class="dg-title">D-Bus session bus</text>
+          <text x="285" y="548" class="dg-sub">single instance via</text>
+          <text x="285" y="564" class="dg-sub">Gtk.Application app ID</text>
+
+          <rect x="498" y="506" width="214" height="74" rx="11" class="dg-box"/>
+          <text x="514" y="530" class="dg-title">timers.json</text>
+          <text x="514" y="548" class="dg-mono">~/.local/share/simple-timer/</text>
+          <text x="514" y="564" class="dg-sub">saved presets</text>
+
+          <rect x="727" y="506" width="214" height="74" rx="11" class="dg-box"/>
+          <text x="743" y="530" class="dg-title">settings.json</text>
+          <text x="743" y="548" class="dg-mono">~/.config/simple-timer/</text>
+          <text x="743" y="564" class="dg-sub">overlay size preference</text>
+        </svg>
+        <p class="diagram-caption">Layers communicate in one direction: UI code calls core APIs, and core code never imports GTK or touches widgets. <code>style.css</code> is loaded once at startup and applied to both toplevel windows.</p>
+      </div>
+
+      <h3>Component responsibilities</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Component</th><th>Owns</th><th>Does</th><th>Never does</th></tr></thead>
+          <tbody>
+            <tr>
+              <td><code>SimpleTimerApp</code><br><span class="tag gray">simple_timer.py</span></td>
+              <td>Main window reference, single overlay reference, current overlay size, status timeout</td>
+              <td>Starts/stops timers, wires form and list actions, persists size, decides whether an overlay close quits the process</td>
+              <td>Compute remaining time or write JSON directly</td>
+            </tr>
+            <tr>
+              <td><code>TimerOverlay</code><br><span class="tag gray">simple_timer.py</span></td>
+              <td>Overlay window, labels/progress widgets, GLib tick/ring/fit source IDs</td>
+              <td>Renders countdown state, handles Pause/Resume/Restart/Dismiss, resizes its window, beeps and sends notifications</td>
+              <td>Keep its own notion of elapsed time — it always asks the <code>Countdown</code></td>
+            </tr>
+            <tr>
+              <td><code>Countdown</code><br><span class="tag gray">timer_core.py</span></td>
+              <td>State, deadline, remaining time, injected monotonic clock</td>
+              <td>Transitions between ready, running, paused and finished; reports remaining time and elapsed fraction</td>
+              <td>Schedule GLib timers or draw anything</td>
+            </tr>
+            <tr>
+              <td><code>TimerStore</code><br><span class="tag gray">timer_core.py</span></td>
+              <td>In-memory tuple of saved presets</td>
+              <td>Loads/validates presets, upserts by name, deletes by id, writes atomically</td>
+              <td>Know about the UI or the active countdown</td>
+            </tr>
+            <tr>
+              <td><code>SettingsStore</code><br><span class="tag gray">timer_core.py</span></td>
+              <td>Overlay size preference</td>
+              <td>Loads and saves <code>compact | medium | large</code> in its own JSON file</td>
+              <td>Store presets or window geometry</td>
+            </tr>
+            <tr>
+              <td><code>style.css</code><br><span class="tag orange">CSS</span></td>
+              <td>All visual styling</td>
+              <td>Dark palette, rounded shells, title bar, cards, buttons, overlay size variants, done/paused colours</td>
+              <td>Contain logic or layout text that needs to be translated</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ================= 03 RUNTIME ================= -->
+    <section id="runtime">
+      <div class="section-head"><span class="section-num">03</span><h2>Runtime &amp; ownership</h2></div>
+      <p class="section-lead">A single <code>Gtk.Application</code> process hosts both windows. The main window can be hidden while the overlay keeps running, so the application lifecycle is expressed in terms of the overlay, not only the main window.</p>
+
+      <div class="grid-2">
+        <div class="card">
+          <span class="kicker">Process model</span>
+          <h3>One instance, one UI thread</h3>
+          <p>The app ID <code>io.github.simpletimer.Timer</code> registers with the D-Bus session bus. Launching <code>simple-timer</code> again activates the existing process and presents the main window instead of starting a second copy. GLib timeouts and GTK callbacks all run on the main loop.</p>
+        </div>
+        <div class="card">
+          <span class="kicker">Window registration</span>
+          <h3>Both windows belong to the application</h3>
+          <p>Both the main window and the overlay are added with <code>Gtk.Application.add_window()</code>. This keeps the application loop alive while only the overlay is visible and lets <code>app.quit()</code> tear both down cleanly.</p>
+        </div>
+      </div>
+
+      <h3>Lifecycle matrix</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Event</th><th>Main window</th><th>Overlay</th><th>Process</th></tr></thead>
+          <tbody>
+            <tr><td>Launch / <code>do_activate</code></td><td>Built if needed, shown, presented</td><td>—</td><td>Running</td></tr>
+            <tr><td><strong>Start timer</strong> (new or saved row)</td><td>Unchanged; status line shows confirmation</td><td>Old overlay closed if any; new one created with current size preference</td><td>Running</td></tr>
+            <tr><td><strong>Close main</strong> while overlay exists</td><td><code>delete-event</code> hides it and returns <code>True</code></td><td>Untouched: keeps countdown and on-screen state</td><td>Still running</td></tr>
+            <tr><td>Click overlay name / digits</td><td><code>show()</code> + <code>present_with_time()</code>; shows and focuses</td><td>Untouched</td><td>Running</td></tr>
+            <tr><td><strong>×</strong>, <strong>Dismiss</strong>, or window-manager close on overlay</td><td>If hidden, stays hidden; if visible, stays open</td><td>Timers and notification withdrawn; window destroyed</td><td>Quits if main was hidden, otherwise continues</td></tr>
+            <tr><td><strong>Close main</strong> with no overlay</td><td>Destroyed</td><td>—</td><td>Exits when the last app window closes</td></tr>
+            <tr><td>Relaunch while already running</td><td>Existing hidden window is shown and presented</td><td>Untouched</td><td>Same process, no duplicate</td></tr>
+            <tr><td><code>do_shutdown</code></td><td>Destroyed by GTK</td><td><code>close()</code> cancels tick, ring, fit and notification sources</td><td>Exits</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3>Launch flow</h3>
+      <div class="layer-stack" aria-label="Startup sequence">
+        <div class="layer outer"><span class="name">1 · desktop entry</span><span class="desc">GNOME launches the absolute path in <code>Exec=</code> from <code>io.github.simpletimer.Timer.desktop</code>.</span></div>
+        <div class="layer"><span class="name">2 · launcher</span><span class="desc">The symlink-safe shell launcher resolves its real directory, exports <code>PYTHONDONTWRITEBYTECODE=1</code>, and execs <code>/usr/bin/python3 simple_timer.py</code>.</span></div>
+        <div class="layer shell"><span class="name">3 · X11 re-exec</span><span class="desc">If <code>DISPLAY</code> exists, <code>GDK_BACKEND</code> is not already <code>x11</code>, and <code>SIMPLE_TIMER_NATIVE</code> is not <code>1</code>, the process re-execs itself once with <code>GDK_BACKEND=x11</code>.</span></div>
+        <div class="layer"><span class="name">4 · Gtk.Application</span><span class="desc">Startup loads <code>style.css</code>, sets dark theme preference, installs the SVG window icon, and loads both JSON stores. Activation builds/shows the main window and refreshes the saved list <em>after</em> <code>show_all()</code> so the stack shows the right page.</span></div>
+      </div>
+
+      <div class="callout">
+        <span class="tag">WHY X11?</span>
+        <div>GNOME's native Wayland backend does not let an ordinary client pin a window above others. XWayland honours the EWMH hints the app sets, so the app quietly restarts itself under <code>GDK_BACKEND=x11</code> when an X display is available. With no <code>DISPLAY</code> at all it still runs natively, but always-on-top is not guaranteed. Set <code>SIMPLE_TIMER_NATIVE=1</code> to opt out of the re-exec.</div>
+      </div>
+    </section>
+
+    <!-- ================= 04 COUNTDOWN ================= -->
+    <section id="countdown">
+      <div class="section-head"><span class="section-num">04</span><h2>Countdown engine</h2></div>
+      <p class="section-lead">Time is owned by a small deterministic state machine. The UI asks it for remaining time every 200 ms; it never decrements a number on screen. Pausing captures the exact remainder and resuming sets a fresh deadline.</p>
+
+      <div class="diagram small" role="img" aria-label="Countdown state diagram: ready to running, running to paused and back, running to finished.">
+        <svg viewBox="0 0 900 250" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <marker id="arrow-state" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 1 L 9 5 L 0 9 z" fill="#6d7d94"/>
+            </marker>
+          </defs>
+
+          <!-- Ready -->
+          <rect x="40" y="112" width="126" height="58" rx="14" class="dg-node-ready"/>
+          <text x="103" y="138" text-anchor="middle" class="dg-title">ready</text>
+          <text x="103" y="155" text-anchor="middle" class="dg-label">created</text>
+
+          <!-- Running -->
+          <rect x="322" y="42" width="166" height="60" rx="14" class="dg-node-run"/>
+          <text x="405" y="68" text-anchor="middle" class="dg-title">running</text>
+          <text x="405" y="86" text-anchor="middle" class="dg-lab">deadline = now + remaining</text>
+
+          <!-- Paused -->
+          <rect x="322" y="184" width="166" height="60" rx="14" class="dg-node-pause"/>
+          <text x="405" y="210" text-anchor="middle" class="dg-title">paused</text>
+          <text x="405" y="228" text-anchor="middle" class="dg-lab">remaining is frozen</text>
+
+          <!-- Finished -->
+          <rect x="688" y="112" width="172" height="58" rx="14" class="dg-node-done"/>
+          <text x="774" y="138" text-anchor="middle" class="dg-title" fill="#8ff0c5">finished</text>
+          <text x="774" y="155" text-anchor="middle" class="dg-label">remaining = 0</text>
+
+          <!-- Arrows -->
+          <path d="M166 128 C220 110 258 82 320 73" fill="none" stroke="#6d7d94" stroke-width="1.7" marker-end="url(#arrow-state)"/>
+          <text x="212" y="91" class="dg-label">start()</text>
+
+          <path d="M422 102 V180" fill="none" stroke="#c59d3e" stroke-width="1.7" marker-end="url(#arrow-state)"/>
+          <text x="434" y="145" class="dg-label">pause()</text>
+
+          <path d="M386 184 V106" fill="none" stroke="#c59d3e" stroke-width="1.7" marker-end="url(#arrow-state)"/>
+          <text x="298" y="150" class="dg-label" text-anchor="end">resume()</text>
+
+          <path d="M488 74 C578 78 616 120 686 133" fill="none" stroke="#6d7d94" stroke-width="1.7" marker-end="url(#arrow-state)"/>
+          <text x="520" y="62" class="dg-label">poll() → now ≥ deadline</text>
+        </svg>
+        <p class="diagram-caption">States: <code>ready → running ↔ paused</code>, <code>running → finished</code>. <code>pause()</code> at the deadline transitions straight to <code>finished</code>, and <code>restart()</code> returns to <code>running</code> with the full duration.</p>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <span class="kicker">Accuracy</span>
+          <h3>Deadline-based, not tick-based</h3>
+          <ul>
+            <li><code>start()</code> / <code>resume()</code> / <code>restart()</code> set <code>deadline = clock() + remaining</code>.</li>
+            <li><code>remaining()</code> while running is <code>max(0, deadline − clock())</code>.</li>
+            <li><code>pause()</code> stores that remainder and clears the deadline.</li>
+            <li>A missed or late 200 ms tick does not cause drift: the next read still uses the real clock.</li>
+          </ul>
+        </div>
+        <div class="card">
+          <span class="kicker">Presentation</span>
+          <h3>What the overlay shows</h3>
+          <ul>
+            <li>Display seconds use <code>ceil(remaining)</code>, so a fresh 5:00 timer reads <code>05:00</code> for the full first second.</li>
+            <li>Progress is <code>1 − remaining / total</code>, clamped to 0–1.</li>
+            <li>Timers of an hour or more keep the hours field (<code>1:00:00</code>) even as they drop below 3600 s, avoiding layout jumps.</li>
+            <li>Completion is noticed on the next poll, so finish feedback can lag the true deadline by up to one 200 ms tick.</li>
+          </ul>
+        </div>
+      </div>
+
+      <h3>Validation &amp; formatting rules</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Input</th><th>Rule</th><th>Failure / fallback</th></tr></thead>
+          <tbody>
+            <tr><td>Name</td><td>Collapse whitespace, trim, cap at 40 characters; blank becomes <code>Timer</code></td><td>Fallback name; entry field also limits input to 40 characters</td></tr>
+            <tr><td>Hours</td><td>Integer 0–999</td><td><code>ValueError</code> from core; friendly status line in UI</td></tr>
+            <tr><td>Minutes / Seconds</td><td>Integers 0–59 each</td><td>Same validation path</td></tr>
+            <tr><td>Total duration</td><td>At least 1 second, at most 3,599,999 seconds (<code>999:59:59</code>)</td><td>“Set a duration of at least one second.” — no overlay is created and nothing is saved</td></tr>
+            <tr><td>Clock text</td><td><code>MM:SS</code> under one hour, <code>H:MM:SS</code> otherwise; <code>force_hours</code> for long timers</td><td>Negative input clamps to <code>00:00</code></td></tr>
+            <tr><td>Duration text</td><td>Compact human units: <code>1h 5m 3s</code>, omitting zero units; zero shows <code>0s</code></td><td>Used in saved rows and status messages</td></tr>
+            <tr><td>Overlay size</td><td>One of <code>compact</code>, <code>medium</code>, <code>large</code></td><td>Unknown stored value falls back to <code>medium</code>; invalid setter input raises <code>ValueError</code></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ================= 05 WINDOWS ================= -->
+    <section id="windows">
+      <div class="section-head"><span class="section-num">05</span><h2>Windows &amp; overlay</h2></div>
+      <p class="section-lead">Both toplevels are undecorated, transparent RGBA windows with rounded containers inside. The main window behaves like ordinary desktop chrome; the overlay is a non-focus-stealing floating utility.</p>
+
+      <h3>Rounded window construction</h3>
+      <p>Rounded corners that are transparent on <em>all four sides</em> need a composited RGBA surface and a background that does not paint the square corners. Enabling the RGBA visual and paintability on each window is handled by <code>_make_translucent()</code> when the screen reports itself composited.</p>
+
+      <div class="layer-stack" aria-label="Main window widget layers from outside in">
+        <div class="layer outer"><span class="name">Gtk.Window</span><span class="desc">undecorated, RGBA visual, <code>app_paintable</code>, transparent background, custom drag region</span></div>
+        <div class="layer"><span class="name">.window-pad</span><span class="desc">12 px transparent padding that gives the shadow room to draw outside the visible window</span></div>
+        <div class="layer shell"><span class="name">.main-shell</span><span class="desc">opaque <code>#12141a</code>, 1 px border, <strong>20 px radius on all four corners</strong>, soft shadow</span></div>
+        <div class="layer"><span class="name">.app-titlebar</span><span class="desc">EventBox with 19 px top radius; left-drag calls <code>begin_move_drag()</code>; minimise and close buttons sit on the right</span></div>
+        <div class="layer surface"><span class="name">content root</span><span class="desc">18 px side margins, 14/16 px vertical margins; form card, saved list, size selector — kept away from the bottom corners</span></div>
+      </div>
+
+      <p>The main window is 464 × 710 px at default scale. It has no native titlebar: the custom titlebar keeps drag, minimise and close behaviour, while closing still runs the normal <code>delete-event</code> rules. There is intentionally no maximise affordance. The overlay uses the same idea: <code>.overlay-root</code> (transparent padding 6/10/12 px by size) wraps a rounded <code>.overlay-card</code> (radius 15/18/22 px).</p>
+
+      <h3>Overlay sizes</h3>
+      <p>Three presets scale the whole panel together — width, typography, padding, spacing, progress bar, icon buttons and controls. They are defined in <code>OVERLAY_SPECS</code> and switched via CSS classes <code>size-compact</code>, <code>size-medium</code> and <code>size-large</code> on the window, root and card.</p>
+
+      <div class="size-showcase" aria-label="Relative overlay size comparison">
+        <div class="size-sample">
+          <div class="mini-overlay small">
+            <div class="mini-top"><span class="mini-dot"></span><span class="mini-name"></span><span class="mini-icons">⊕ ×</span></div>
+            <div class="mini-time">01:57</div>
+            <div class="mini-progress"><i></i></div>
+            <div class="mini-actions"><span class="mini-btn primary"></span><span class="mini-btn"></span></div>
+          </div>
+          <div class="size-label"><b>Compact</b><span>256 × 130 px</span></div>
+        </div>
+        <div class="size-sample">
+          <div class="mini-overlay medium">
+            <div class="mini-top"><span class="mini-dot"></span><span class="mini-name"></span><span class="mini-icons">⊖ ×</span></div>
+            <div class="mini-time">02:00</div>
+            <div class="mini-progress"><i></i></div>
+            <div class="mini-actions"><span class="mini-btn primary"></span><span class="mini-btn"></span></div>
+          </div>
+          <div class="size-label"><b>Medium</b><span>332 × 175 px</span></div>
+        </div>
+        <div class="size-sample">
+          <div class="mini-overlay large">
+            <div class="mini-top"><span class="mini-dot"></span><span class="mini-name"></span><span class="mini-icons">⊖ ×</span></div>
+            <div class="mini-time">02:00</div>
+            <div class="mini-progress"><i></i></div>
+            <div class="mini-actions"><span class="mini-btn primary"></span><span class="mini-btn"></span></div>
+          </div>
+          <div class="size-label"><b>Large</b><span>404 × 210 px</span></div>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Size</th><th>Window</th><th>Card radius</th><th>Root pad</th><th>Time / name</th><th>Card / gaps</th></tr></thead>
+          <tbody>
+            <tr><td><span class="tag green">Compact</span></td><td>256 × 130 px</td><td>15 px</td><td>6 px</td><td>28 px / 12 px</td><td>padding 9/11/10 px; spacing 7; action gap 6</td></tr>
+            <tr><td><span class="tag orange">Medium</span></td><td>332 × 175 px</td><td>18 px</td><td>10 px</td><td>40 px / 13 px</td><td>padding 13/16/14 px; spacing 10; action gap 8</td></tr>
+            <tr><td><span class="tag blue">Large</span></td><td>404 × 210 px</td><td>22 px</td><td>12 px</td><td>50 px / 15 px</td><td>padding 16/20/18 px; spacing 12; action gap 10</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <span class="kicker">Main window control</span>
+          <h3>Overlay size pills</h3>
+          <p>A <strong>Compact / Medium / Large</strong> segmented control sits in the form card. Clicking writes the preference through <code>SettingsStore</code> first; only after a successful write does the app update its in-memory choice, sync the selected pill and ask the live overlay to resize.</p>
+        </div>
+        <div class="card">
+          <span class="kicker">On the overlay</span>
+          <h3>One-click shrink / restore</h3>
+          <p>The magnifier button toggles between <strong>Compact</strong> and the last non-compact size (<code>_expanded_overlay_size</code>). Medium/large shows a zoom-out icon and “Shrink overlay”; compact shows a zoom-in icon and “Expand overlay”. After a restart with Compact stored, restore defaults to Medium.</p>
+        </div>
+      </div>
+
+      <h3>Live resize pipeline</h3>
+      <p>GTK CSS metrics can settle one or two frames after a class change, so resizing is a short convergence loop rather than a single <code>resize()</code> call:</p>
+      <div class="layer-stack" aria-label="Live overlay resize steps">
+        <div class="layer"><span class="name">1 · store first</span><span class="desc"><code>SimpleTimerApp.set_overlay_size()</code> persists <code>settings.json</code>; on <code>StoreError</code> the old size remains.</span></div>
+        <div class="layer"><span class="name">2 · apply size class</span><span class="desc">Every widget drops all <code>size-*</code> classes and gets the new one; width requests, card spacing, gaps, title width and icon pixel sizes update.</span></div>
+        <div class="layer shell"><span class="name">3 · refit ×5</span><span class="desc"><code>_schedule_fit(30 ms)</code> → <code>_fit_window()</code> computes <code>root.get_preferred_height_for_width(width)</code> and calls <code>window.resize(width, height)</code>, re-scheduling itself every 35 ms for five attempts. The last pass wins after CSS metrics settle.</span></div>
+        <div class="layer surface"><span class="name">4 · stay anchored</span><span class="desc"><code>size-allocate</code> → <code>_target_position()</code> moves the window to <code>x = workarea.right − width − 8</code>, <code>y = workarea.top + 8</code>; <code>_last_pos</code> suppresses redundant moves.</span></div>
+      </div>
+      <p>The interaction is state-preserving: resizing works during <code>running</code>, <code>paused</code> and <code>finished</code>. Paused tone, completion colour and button labels are re-applied without touching the countdown.</p>
+
+      <h3>Always-on-top &amp; non-focus-stealing</h3>
+      <p>The overlay is created with the following window properties, verified during testing with <code>xprop</code>:</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Property / call</th><th>Value</th><th>Result on GNOME + XWayland</th></tr></thead>
+          <tbody>
+            <tr><td><code>set_keep_above(True)</code></td><td><code>_NET_WM_STATE_ABOVE</code></td><td>Stays above normal windows</td></tr>
+            <tr><td><code>stick()</code></td><td><code>_NET_WM_STATE_STICKY</code>; desktop <code>0xFFFFFFFF</code></td><td>Visible on all workspaces</td></tr>
+            <tr><td><code>set_skip_taskbar_hint</code> / <code>set_skip_pager_hint</code></td><td><code>_NET_WM_STATE_SKIP_TASKBAR</code>, <code>_NET_WM_STATE_SKIP_PAGER</code></td><td>Absent from taskbar and window switcher</td></tr>
+            <tr><td><code>set_type_hint(UTILITY)</code></td><td><code>_NET_WM_WINDOW_TYPE_UTILITY</code></td><td>Utility-style toplevel</td></tr>
+            <tr><td><code>set_accept_focus(False)</code>, <code>set_focus_on_map(False)</code></td><td>WM hints: input/focus not accepted</td><td>Appearing or clicking the panel does not steal keyboard focus from the user's work</td></tr>
+            <tr><td><code>set_decorated(False)</code>, <code>set_resizable(True)</code></td><td>No WM frame; programmatic resize allowed</td><td>Only the rounded card is visible; no titlebar or resize chrome</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3>Overlay content &amp; states</h3>
+      <div class="grid-3">
+        <div class="card">
+          <span class="kicker">Running</span>
+          <h3>Active countdown</h3>
+          <p>Orange status dot, timer name, large clock, orange progress bar and two buttons: <strong>Pause</strong> and <strong>Restart</strong>. Clicking the name or digits reopens the main window; <strong>×</strong> stops the timer.</p>
+        </div>
+        <div class="card">
+          <span class="kicker">Paused</span>
+          <h3>Frozen, visibly calm</h3>
+          <p>Amber dot and title tint, dimmed clock, frozen progress. Primary button becomes <strong>Resume</strong>; secondary remains <strong>Restart</strong>. No tick source runs while paused.</p>
+        </div>
+        <div class="card">
+          <span class="kicker">Finished</span>
+          <h3>Green completion</h3>
+          <p>Green border, dot and clock at <code>00:00</code>; three beeps and a desktop notification fire once. Buttons become <strong>Restart</strong> and <strong>Dismiss</strong>. Compact shows just “Time's up”; Medium/Large show “Time's up · name”.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= 06 DATA ================= -->
+    <section id="data">
+      <div class="section-head"><span class="section-num">06</span><h2>Data &amp; persistence</h2></div>
+      <p class="section-lead">Everything is local, inspectable JSON. Presets and preferences are separate files under the standard XDG directories, so uninstalling the app never removes user data.</p>
+
+      <div class="grid-2">
+        <div class="card">
+          <span class="kicker">Presets</span>
+          <h4><code>$XDG_DATA_HOME/simple-timer/timers.json</code></h4>
+          <p>Defaults to <code>~/.local/share/simple-timer/timers.json</code>. Holds the ordered preset list, newest first. Owned by <code>TimerStore</code>.</p>
+<pre><code>{
+  <span class="s">"version"</span>: <span class="n">1</span>,
+  <span class="s">"timers"</span>: [
+    { <span class="s">"id"</span>: <span class="s">"f06479b3b090"</span>, <span class="s">"name"</span>: <span class="s">"Eggs"</span>, <span class="s">"seconds"</span>: <span class="n">8</span> },
+    { <span class="s">"id"</span>: <span class="s">"136650976c29"</span>, <span class="s">"name"</span>: <span class="s">"Tea"</span>, <span class="s">"seconds"</span>: <span class="n">120</span> }
+  ]
+}</code></pre>
+        </div>
+        <div class="card">
+          <span class="kicker">Preference</span>
+          <h4><code>$XDG_CONFIG_HOME/simple-timer/settings.json</code></h4>
+          <p>Defaults to <code>~/.config/simple-timer/settings.json</code>. Holds only the overlay size. Owned by <code>SettingsStore</code>.</p>
+<pre><code>{
+  <span class="s">"version"</span>: <span class="n">1</span>,
+  <span class="s">"overlay_size"</span>: <span class="s">"compact"</span>
+}</code></pre>
+          <p>Missing file, missing key or an unrecognised size value resolves to <code>medium</code>. Corrupt JSON is reported through the main window's red status line while the app continues with defaults.</p>
+        </div>
+      </div>
+
+      <h3>Write path: atomic save</h3>
+      <ol>
+        <li>Build the complete payload in memory. For a save, upsert by case-insensitive name: an existing timer keeps its <code>id</code> and position and gets the new name/seconds; a new timer gets <code>uuid4().hex[:12]</code> and is inserted at the front.</li>
+        <li>Call <code>_write_json_atomic(path, payload, label=…)</code>. It creates missing parent directories and opens a temporary file in the <em>same directory</em> using <code>mkstemp</code> (user-only permissions).</li>
+        <li>Write pretty-printed UTF-8 JSON, append a newline, <code>flush()</code> and <code>fsync()</code> the file descriptor.</li>
+        <li><code>os.replace(tmp, path)</code> atomically swaps the new file into place. Any failure removes the temp file and raises <code>StoreError</code>.</li>
+        <li>Only after the write succeeds is the in-memory list/preference updated. A failed save never leaves the UI claiming data that is not on disk.</li>
+      </ol>
+
+      <div class="callout green">
+        <span class="tag">READ PATH</span>
+        <div>A missing file simply means “nothing saved yet”. Malformed JSON or an unexpected top-level shape raises <code>StoreError</code>, shown as an error. Individual malformed timer entries (bad types, empty names, out-of-range seconds, duplicate IDs) are skipped while valid entries still load. Saving a valid timer afterward rewrites a fresh valid file.</div>
+      </div>
+
+      <h3>TimerStore operations</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Operation</th><th>Behaviour</th><th>Notes</th></tr></thead>
+          <tbody>
+            <tr><td><code>load()</code></td><td>Reads and validates JSON into an immutable tuple view (<code>timers</code>)</td><td>Does not write on load</td></tr>
+            <tr><td><code>save(name, seconds)</code></td><td>Upsert by <code>name.casefold()</code>; returns <code>(SavedTimer, was_updated)</code></td><td>Blank names become <code>Timer</code>; saving “Tea” after “tea” updates the same entry</td></tr>
+            <tr><td><code>delete(id)</code></td><td>Removes a matching timer; returns <code>False</code> if the id was absent</td><td>No confirmation dialog; deleting again is harmless</td></tr>
+            <tr><td><code>SettingsStore.set_overlay_size(size)</code></td><td>Validates against <code>OVERLAY_SIZES</code>, writes settings, then updates memory</td><td>Invalid setter input raises <code>ValueError</code> and writes nothing</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>XDG base directories are used only when absolute; otherwise the code falls back to <code>$HOME/.local/share</code> or <code>$HOME/.config</code>. Both stores are covered by unit tests using temporary directories and an injected failing path.</p>
+    </section>
+
+    <!-- ================= 07 FLOWS ================= -->
+    <section id="flows">
+      <div class="section-head"><span class="section-num">07</span><h2>Key flows</h2></div>
+      <p class="section-lead">How user actions travel through the layers. Code references use the actual function names in <code>simple_timer.py</code> and <code>timer_core.py</code>.</p>
+
+      <div class="flows">
+        <div class="card flow">
+          <div class="flow-head"><span class="idx">A</span><h3>Save a preset</h3></div>
+          <ol>
+            <li>Form values are read and committed with <code>spin.update()</code>, then validated by <code>make_duration()</code> and cleaned by <code>clean_name()</code>.</li>
+            <li><code>TimerStore.save()</code> builds the new list, writes atomically and swaps memory.</li>
+            <li><code>_refresh_saved_timers()</code> rebuilds rows and switches the stack from the empty state to the list.</li>
+            <li>Green status: <em>Saved “Tea” (2m).</em> or <em>Updated “Tea” (5m).</em> It hides after 5 seconds.</li>
+          </ol>
+        </div>
+
+        <div class="card flow">
+          <div class="flow-head"><span class="idx">B</span><h3>Start a timer</h3></div>
+          <ol>
+            <li><strong>Start timer</strong> reads the form; a row <strong>Start</strong> uses that preset's name and seconds directly.</li>
+            <li>If an overlay already exists it is closed with <code>quit_if_hidden=False</code>; its tick/ring/fit sources and notification are cleaned up.</li>
+            <li><code>Countdown(name, total)</code> is created and passed to <code>TimerOverlay(app, countdown, self.overlay_size)</code>.</li>
+            <li><code>overlay.start()</code> shows the window, starts the countdown, refreshes once, schedules the 200 ms tick and a refit pass. The app stays open; the main window is not hidden automatically.</li>
+          </ol>
+        </div>
+
+        <div class="card flow">
+          <div class="flow-head"><span class="idx">C</span><h3>Pause, resume, restart</h3></div>
+          <ol>
+            <li><strong>Pause</strong> calls <code>countdown.pause()</code>, removes the tick timeout and re-renders. If the deadline had already passed, <code>pause()</code> lands on <code>finished</code> and the UI rings immediately.</li>
+            <li><strong>Resume</strong> calls <code>resume()</code>, refreshes and schedules a new tick.</li>
+            <li><strong>Restart</strong> cancels tick, ring and notification, calls <code>restart()</code> (full duration, running), refreshes and schedules a new tick. It works from running, paused and finished.</li>
+          </ol>
+        </div>
+
+        <div class="card flow">
+          <div class="flow-head"><span class="idx">D</span><h3>Complete</h3></div>
+          <ol>
+            <li><code>_on_tick()</code> calls <code>countdown.poll()</code>. When <code>now ≥ deadline</code> it flips to <code>finished</code> and returns <code>True</code>.</li>
+            <li>The overlay re-renders: green done styling, <code>00:00</code>, full progress, <strong>Restart</strong> / <strong>Dismiss</strong>.</li>
+            <li><code>_ring()</code> calls <code>Gdk.beep()</code> three times (immediately, then at 450 ms and 900 ms).</li>
+            <li><code>_notify_done()</code> sends a high-priority <code>Gio.Notification</code> with id <code>timer-finished</code>: title “Time's up”, body “&lt;name&gt; has finished.”</li>
+          </ol>
+        </div>
+
+        <div class="card flow">
+          <div class="flow-head"><span class="idx">E</span><h3>Close / hide / quit</h3></div>
+          <ol>
+            <li>Title-bar close calls <code>window.close()</code> and emits <code>delete-event</code>.</li>
+            <li>With an overlay active, <code>_on_main_delete()</code> hides the main window and returns <code>True</code>; the countdown is untouched.</li>
+            <li>Overlay <strong>×</strong>, <strong>Dismiss</strong>, or WM close calls <code>dismiss_overlay()</code> → <code>_stop_overlay(quit_if_hidden=True)</code>.</li>
+            <li>If the main window is hidden or gone, the app calls <code>quit()</code>; otherwise it stays open. With no overlay, closing the main window exits normally.</li>
+          </ol>
+        </div>
+
+        <div class="card flow">
+          <div class="flow-head"><span class="idx">F</span><h3>Resize live</h3></div>
+          <ol>
+            <li>User clicks a size pill in the main window or the magnifier on the overlay.</li>
+            <li><code>set_overlay_size()</code> persists the choice; the overlay button first resolves compact ↔ remembered expanded size.</li>
+            <li><code>overlay.set_size(size)</code> applies classes/spacing/width and schedules the five-pass refit.</li>
+            <li><code>size-allocate</code> re-anchors the new width to the workarea's right edge. The timer, paused state and done state keep running unchanged.</li>
+          </ol>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= 08 TESTING ================= -->
+    <section id="testing">
+      <div class="section-head"><span class="section-num">08</span><h2>Testing &amp; verification</h2></div>
+      <p class="section-lead">The shipped automated suite covers the pure core with no display server. The GTK layer was exercised during development with in-process scenario harnesses and X11 property checks.</p>
+
+      <div class="grid-2">
+        <div class="card">
+          <span class="kicker">Shipped suite</span>
+          <h3>36 unit tests — <span style="color:var(--green)">passing</span></h3>
+          <p>Run with:</p>
+<pre><code>/usr/bin/python3 -m unittest discover -s tests -v</code></pre>
+          <ul>
+            <li><strong>Formatting &amp; validation:</strong> split/format clock and duration, rounding, name cleaning, bounds, non-integer rejection.</li>
+            <li><strong>TimerStore:</strong> save/load/delete round trip, upsert by case-insensitive name, newest-first order, corrupt JSON, invalid shape, skipping malformed entries, failed read/write, no temp files left behind, XDG paths.</li>
+            <li><strong>SettingsStore:</strong> default size, persistence across loads, unknown/missing values falling back to medium, corrupt settings, invalid setter input, failed write leaves memory untouched, XDG paths.</li>
+            <li><strong>Countdown:</strong> full lifecycle, pause freezes and resume shifts the deadline, pause at deadline finishes, restart from paused/finished, idempotent start, clamping, injected <code>FakeClock</code>.</li>
+          </ul>
+        </div>
+        <div class="card">
+          <span class="kicker">Development-time UI checks</span>
+          <h3>End-to-end behaviour verified</h3>
+          <p>Not part of the shipped test command; these were run in a temporary GTK harness against the live XWayland session:</p>
+          <ul>
+            <li>Save → start → pause (clock frozen) → resume (clock moves) → restart (full duration).</li>
+            <li>Main window close hides it while overlay stays visible; overlay name/time button re-presents and focuses main; overlay close then quits when main is hidden.</li>
+            <li>Live resize across all three sizes, during running, paused and finished states; exact allocations <code>256×130</code>, <code>332×175</code>, <code>404×210</code>; right edge stays at workarea right − 8 px.</li>
+            <li>Settings survive restart and a new overlay inherits the stored compact size; an eight-second timer completes, shows green, and dismisses.</li>
+            <li>Corrupt <code>timers.json</code> shows the error, still blocks zero-duration starts/saves, and is repaired by a valid save.</li>
+            <li>Overlay <code>xprop</code> confirms above, sticky, skip-taskbar, skip-pager and utility type.</li>
+            <li>Production launcher: window class <code>"simple-timer", "Timer"</code>, single instance when launched twice, icon resolvable by the GTK icon theme.</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="callout">
+        <span class="tag">NOTE</span>
+        <div><strong>No display server is required for tests.</strong> <code>timer_core.py</code> has no GTK imports, and <code>Countdown</code> accepts an injected clock. The test command works over SSH, in CI, or on a headless machine.</div>
+      </div>
+    </section>
+
+    <!-- ================= 09 INSTALL ================= -->
+    <section id="install">
+      <div class="section-head"><span class="section-num">09</span><h2>Install &amp; footprint</h2></div>
+      <p class="section-lead">Installation is a per-user copy; nothing runs as root and nothing is bundled. The app reuses the Ubuntu desktop's system Python, PyGObject and GTK 3.</p>
+
+      <div class="grid-2">
+        <div class="card">
+          <span class="kicker">Run from source</span>
+          <h3>No install required</h3>
+<pre><code>./simple-timer</code></pre>
+          <p>The launcher resolves symlinks and <code>cd</code>-independent paths, then starts <code>simple_timer.py</code> with <code>/usr/bin/python3</code>. Override the interpreter with <code>TIMER_PYTHON</code> if needed.</p>
+          <h4>Requirements</h4>
+          <ul>
+            <li><code>/usr/bin/python3</code></li>
+            <li><code>python3-gi</code> (PyGObject)</li>
+            <li><code>gir1.2-gtk-3.0</code> (GTK 3, including GdkPixbuf for the SVG icon)</li>
+          </ul>
+          <p><code>sudo apt install python3-gi gir1.2-gtk-3.0</code> if missing.</p>
+        </div>
+        <div class="card">
+          <span class="kicker">Per-user install</span>
+          <h3>App grid entry + CLI</h3>
+<pre><code>./install.sh
+~/.local/bin/simple-timer
+
+<span class="c"># remove app files; keep user data/config</span>
+./install.sh --uninstall</code></pre>
+          <ul>
+            <li>Checks GTK/PyGObject before copying.</li>
+            <li>Installs files to <code>~/.local/lib/simple-timer</code> (overridable with <code>PREFIX</code>).</li>
+            <li>Creates <code>~/.local/bin/simple-timer</code> symlink, desktop entry and themed icon; refreshes desktop/icon caches when tools are present.</li>
+            <li>Uninstall removes app files, symlink, desktop file and icon but leaves <code>timers.json</code> and <code>settings.json</code> untouched.</li>
+          </ul>
+        </div>
+      </div>
+
+      <h3>What gets installed</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Installed path</th><th>Role</th><th>Size</th></tr></thead>
+          <tbody>
+            <tr><td><code>~/.local/lib/simple-timer/simple_timer.py</code></td><td>GTK UI, overlay, application controller</td><td>≈ 46 KB</td></tr>
+            <tr><td><code>~/.local/lib/simple-timer/timer_core.py</code></td><td>Countdown engine, stores, validation, formatting</td><td>≈ 13 KB</td></tr>
+            <tr><td><code>~/.local/lib/simple-timer/style.css</code></td><td>Theme, rounded shells, overlay size variants</td><td>≈ 12 KB</td></tr>
+            <tr><td><code>~/.local/lib/simple-timer/simple-timer</code></td><td>Symlink-safe shell launcher</td><td>≈ 0.5 KB</td></tr>
+            <tr><td><code>~/.local/share/icons/hicolor/scalable/apps/simple-timer.svg</code></td><td>Cat-and-pendulum app icon</td><td>≈ 2 KB</td></tr>
+            <tr><td><code>~/.local/share/applications/io.github.simpletimer.Timer.desktop</code></td><td>App grid entry, absolute <code>Exec</code>, <code>Icon=simple-timer</code>, <code>StartupWMClass=Timer</code></td><td>≈ 0.4 KB</td></tr>
+            <tr><td><strong>Total</strong></td><td>Measured with <code>du</code>/<code>stat</code> after install</td><td><strong>74,735 bytes (≈ 75 KB)</strong></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="diagram-caption">The launcher exports <code>PYTHONDONTWRITEBYTECODE=1</code> so Python does not add a <code>__pycache__</code> directory to the install; uninstall removes any stale cache folder too. Runtime memory comes from the shared system GTK/Python libraries rather than bundled copies.</p>
+    </section>
+
+    <!-- ================= 10 DECISIONS ================= -->
+    <section id="decisions">
+      <div class="section-head"><span class="section-num">10</span><h2>Decisions &amp; limits</h2></div>
+      <p class="section-lead">The choices that shaped the code, what they buy, and what they cost.</p>
+
+      <div class="decisions">
+        <div class="card decision">
+          <span class="badge">Stack</span>
+          <h3>Python + GTK 3 instead of Electron / GTK 4</h3>
+          <p>GTK 3 exposes the X11-oriented window calls needed for the overlay (<code>keep_above</code>, <code>stick</code>, hints) directly, and ships on Ubuntu. A web stack would add tens of megabytes before the first line of app code.</p>
+          <p class="tradeoff"><b>Trade-off:</b> requires the system PyGObject/GTK 3 packages and uses more RAM than a compiled C/GTK binary, while keeping disk footprint at roughly 75 KB.</p>
+        </div>
+        <div class="card decision">
+          <span class="badge">Architecture</span>
+          <h3>Pure core + thin GTK shell</h3>
+          <p>Countdown, stores and formatting are isolated from widgets. The countdown state machine is deterministic and can run against a fake clock in milliseconds without a display server.</p>
+          <p class="tradeoff"><b>Trade-off:</b> one more module and explicit wiring between app, overlay and core, in exchange for tests that run anywhere.</p>
+        </div>
+        <div class="card decision">
+          <span class="badge">Overlay</span>
+          <h3>XWayland re-exec for always-on-top</h3>
+          <p>On GNOME Wayland a normal client cannot set always-on-top. When <code>DISPLAY</code> exists, the app restarts once under <code>GDK_BACKEND=x11</code>; XWayland honours EWMH hints for above, sticky and skip-taskbar.</p>
+          <p class="tradeoff"><b>Trade-off:</b> needs XWayland / an X display. On a pure Wayland session the app still runs, but the overlay may stay behind other windows. Layer-shell would need extra dependencies.</p>
+        </div>
+        <div class="card decision">
+          <span class="badge">Timing</span>
+          <h3>Monotonic deadline, 200 ms display tick</h3>
+          <p>Deadlines keep elapsed time accurate through missed ticks, suspend-like delays and busy UI frames. Pausing stores exact remaining seconds.</p>
+          <p class="tradeoff"><b>Trade-off:</b> completion is observed on the next poll, so beep/notification can be up to ~200 ms after the exact deadline.</p>
+        </div>
+        <div class="card decision">
+          <span class="badge">Resizing</span>
+          <h3>Three presets instead of freeform drag-resize</h3>
+          <p>Compact, Medium and Large tune fonts, spacing, icons and radii together, so every size looks composed and remains legible without a layout engine. The last non-compact size is remembered for one-click restore.</p>
+          <p class="tradeoff"><b>Trade-off:</b> no arbitrary pixel dimensions. GTK metrics settling over frames also requires the short five-pass refit loop.</p>
+        </div>
+        <div class="card decision">
+          <span class="badge">Lifecycle</span>
+          <h3>One overlay at a time</h3>
+          <p>A single overlay keeps the window stack calm and the lifetime rules simple. Starting a new timer replaces the previous overlay immediately; saved presets can be unlimited.</p>
+          <p class="tradeoff"><b>Trade-off:</b> no concurrent timers. Running several would need a stack/manager and a different completion-notification model.</p>
+        </div>
+        <div class="card decision">
+          <span class="badge">Storage</span>
+          <h3>Atomic JSON files, not GSettings/SQLite</h3>
+          <p>Two small human-readable files are easy to inspect, back up and test; temp-file + <code>fsync</code> + <code>os.replace</code> prevents partial writes. Presets and preferences live in separate XDG locations.</p>
+          <p class="tradeoff"><b>Trade-off:</b> no schema migrations or concurrent writers. A corrupt file surfaces an error and is replaced only when the user next saves a valid value.</p>
+        </div>
+        <div class="card decision">
+          <span class="badge">Chrome</span>
+          <h3>Custom undecorated rounded windows</h3>
+          <p>GNOME's standard CSD rounds only the top corners. Drawing a transparent RGBA window around a rounded shell gives all four corners the same radius on both windows, with a matching dark titlebar, drag handling and minimise/close buttons.</p>
+          <p class="tradeoff"><b>Trade-off:</b> the app implements its own drag and title buttons and has no resize edges or maximise affordance on the main window; transparency also relies on a compositing session.</p>
+        </div>
+      </div>
+
+      <h3>Known limitations</h3>
+      <ul class="two-col-list">
+        <li>One countdown at a time; a new start replaces the current overlay.</li>
+        <li>Always-on-top is guaranteed through X11/XWayland, not native Wayland.</li>
+        <li>Overlay resizing uses three presets, not a freeform drag handle.</li>
+        <li>Completion feedback can arrive up to one 200 ms tick late.</li>
+        <li>Audible completion depends on the desktop bell; a system notification is also sent.</li>
+        <li>Saved timers cannot be renamed in place except by saving under the new name (the old entry remains until deleted).</li>
+        <li>No undo for delete; no confirmation dialog.</li>
+        <li>Without a compositor, the transparent padding/corners degrade to square edges.</li>
+      </ul>
+
+      <h3>Parked ideas (not built)</h3>
+      <div class="grid-3">
+        <div class="card"><h4>Multiple overlays</h4><p>Independent concurrent timers with a compact stacked layout or cycling between them.</p></div>
+        <div class="card"><h4>Freeform resize</h4><p>A drag handle or Ctrl + scroll step between finer scale factors, persisted as a numeric scale.</p></div>
+        <div class="card"><h4>Editing &amp; autostart</h4><p>Inline preset editing, custom alarm sounds, and an optional launch-at-login toggle.</p></div>
+      </div>
+    </section>
+
+    <!-- ================= 11 FILES ================= -->
+    <section id="files">
+      <div class="section-head"><span class="section-num">11</span><h2>File map &amp; quick reference</h2></div>
+      <p class="section-lead">Everything in the repository and where each piece runs from.</p>
+
+      <div class="grid-2">
+        <div class="card">
+          <span class="kicker">Repository</span>
+<pre><code>timer/
+├── <span class="k">simple-timer</span>       <span class="c"># launcher</span>
+├── <span class="k">simple_timer.py</span>    <span class="c"># GTK UI + controller</span>
+├── <span class="k">timer_core.py</span>      <span class="c"># timing + storage</span>
+├── <span class="k">style.css</span>          <span class="c"># theme + size presets</span>
+├── <span class="k">simple-timer.svg</span>   <span class="c"># cat + pendulum icon</span>
+├── <span class="k">install.sh</span>         <span class="c"># per-user install</span>
+├── <span class="k">tests/</span>
+│   └── <span class="k">test_core.py</span>   <span class="c"># 36 unit tests</span>
+├── <span class="k">docs/</span>
+│   └── <span class="k">system-design.html</span> <span class="c"># this page</span>
+├── <span class="k">README.md</span>
+└── <span class="k">.gitignore</span></code></pre>
+        </div>
+        <div class="card">
+          <span class="kicker">Installed &amp; runtime</span>
+<pre><code><span class="c"># installed app files</span>
+~/.local/lib/simple-timer/
+├── simple-timer
+├── simple_timer.py
+├── timer_core.py
+└── style.css
+
+<span class="c"># links &amp; desktop integration</span>
+~/.local/bin/simple-timer
+~/.local/share/applications/
+└── io.github.simpletimer.Timer.desktop
+~/.local/share/icons/hicolor/scalable/apps/
+└── simple-timer.svg
+
+<span class="c"># created on first use; kept on uninstall</span>
+~/.local/share/simple-timer/timers.json
+~/.config/simple-timer/settings.json</code></pre>
+        </div>
+      </div>
+
+      <div class="grid-3" style="margin-top:16px">
+        <div class="card">
+          <span class="kicker">Environment variables</span>
+          <ul>
+            <li><code>SIMPLE_TIMER_NATIVE=1</code> — skip XWayland re-exec</li>
+            <li><code>TIMER_PYTHON=&lt;path&gt;</code> — launcher/installer Python override</li>
+            <li><code>PREFIX=&lt;dir&gt;</code> — install root (default <code>~/.local</code>)</li>
+            <li><code>SIMPLE_TIMER_APP_ID</code> — app-ID override (test harnesses)</li>
+            <li><code>XDG_DATA_HOME</code> / <code>XDG_CONFIG_HOME</code> — standard XDG overrides</li>
+          </ul>
+        </div>
+        <div class="card">
+          <span class="kicker">Useful commands</span>
+<pre style="margin-bottom:0"><code><span class="c"># run + test</span>
+./simple-timer
+/usr/bin/python3 -m unittest \
+  discover -s tests -v
+
+<span class="c"># install / remove</span>
+./install.sh
+./install.sh --uninstall</code></pre>
+        </div>
+        <div class="card">
+          <span class="kicker">Links</span>
+          <ul>
+            <li><a href="https://github.com/iNiketan/simple-timer">GitHub repository ↗</a></li>
+            <li><a href="../README.md">README.md</a></li>
+            <li><a href="../simple_timer.py">simple_timer.py</a></li>
+            <li><a href="../timer_core.py">timer_core.py</a></li>
+            <li><a href="../style.css">style.css</a></li>
+          </ul>
+        </div>
+      </div>
+      <p class="diagram-caption" style="margin-top:16px">Dates and sizes reflect the repository at the time of writing. For usage instructions see the <a href="../README.md">README</a>; for the current source see the <a href="https://github.com/iNiketan/simple-timer">GitHub repository</a>.</p>
+    </section>
+
+    <footer>
+      <span>Timer for Ubuntu — System Design · December 2026</span>
+      <span><a href="#top">Back to top ↑</a> · <a href="https://github.com/iNiketan/simple-timer">github.com/iNiketan/simple-timer</a></span>
+    </footer>
+  </main>
+</div>
+
+<script>
+  // Small scroll-spy for the sidebar table of contents. No dependencies.
+  (function () {
+    const links = Array.from(document.querySelectorAll('#toc a'));
+    const byId = new Map(links.map(a => [a.getAttribute('href').slice(1), a]));
+    const sections = Array.from(document.querySelectorAll('main section[id]'));
+    if (!('IntersectionObserver' in window) || sections.length === 0) return;
+
+    function setActive(id) {
+      links.forEach(a => a.classList.toggle('active', a === byId.get(id)));
+    }
+
+    const visible = new Map();
+    const observer = new IntersectionObserver((entries) => {
+      entries.forEach(entry => visible.set(entry.target.id, entry.isIntersecting));
+      const active = sections.find(section => visible.get(section.id));
+      if (active) setActive(active.id);
+    }, { rootMargin: '-12% 0px -68% 0px', threshold: 0 });
+
+    sections.forEach(section => observer.observe(section));
+    setActive(sections[0].id);
+  })();
+</script>
+</body>
+</html>

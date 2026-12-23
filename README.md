@@ -89,6 +89,12 @@ natively, but it cannot force the overlay above other windows. Setting
 `SIMPLE_TIMER_NATIVE=1` skips the XWayland re-exec if you prefer native
 Wayland and can live without always-on-top.
 
+## System design
+
+Open [docs/system-design.html](docs/system-design.html) in a browser for a
+full walkthrough of the architecture, countdown engine, overlay sizing,
+rounded window layers, data formats, lifecycle flows and trade-offs.
+
 ## Design notes
 
 Two shapes were considered:
