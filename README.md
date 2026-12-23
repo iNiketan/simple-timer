@@ -111,7 +111,7 @@ Shape 2 was chosen. The whole app is still only a handful of small files.
 | `simple_timer.py` | GTK 3 main window, overlay, controller/app lifecycle |
 | `style.css` | Dark theme, rounded shell, overlay size presets |
 | `simple-timer` | Shell launcher that resolves symlinks and picks system Python |
-| `simple-timer.svg` | Custom app icon (orange tile, dark stopwatch dial) |
+| `simple-timer.svg` | Custom app icon: a cream cat-ear clock with whiskers on an orange tile |
 
 Timing is deadline-based (`time.monotonic()`), not tick-counting: pausing stores
 the exact remaining time, resuming sets a new deadline, and the 200 ms UI tick
