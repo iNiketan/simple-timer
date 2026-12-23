@@ -1,0 +1,16 @@
+#!/bin/sh
+# Launcher for Simple Timer. Resolves symlinks so it also works from ~/.local/bin.
+set -eu
+
+case "$0" in
+  */*) SELF=$0 ;;
+  *) SELF=$(command -v -- "$0" 2>/dev/null || printf '%s' "$0") ;;
+esac
+SELF=$(readlink -f -- "$SELF" 2>/dev/null || printf '%s' "$SELF")
+HERE=$(CDPATH= cd -- "$(dirname -- "$SELF")" && pwd -P)
+
+PYTHON=${TIMER_PYTHON:-/usr/bin/python3}
+# Keep the install directory free of __pycache__ files.
+PYTHONDONTWRITEBYTECODE=1
+export PYTHONDONTWRITEBYTECODE
+exec "$PYTHON" "$HERE/simple_timer.py" "$@"
